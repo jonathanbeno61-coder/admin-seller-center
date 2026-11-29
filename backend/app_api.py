@@ -156,9 +156,18 @@ def inisialisasi_database():
                     jumlah INT DEFAULT 0,
                     total_harga INT DEFAULT 0,
                     metode_pembayaran VARCHAR(50),
-                    prediksi_risiko FLOAT DEFAULT 0
+                    prediksi_risiko FLOAT DEFAULT 0,
+                    user_email VARCHAR(100) DEFAULT 'jonathanbeno61@gmail.com'
                 )
             """)
+            # Migrasi otomatis jika tabel orders lama belum punya kolom user_email
+            cursor.execute("SHOW COLUMNS FROM orders LIKE 'user_email'")
+            if cursor.fetchone() is None:
+                cursor.execute("ALTER TABLE orders ADD COLUMN user_email VARCHAR(100) DEFAULT 'jonathanbeno61@gmail.com'")
+            cursor.execute(
+                "UPDATE orders SET user_email = %s WHERE user_email IS NULL OR user_email = ''",
+                ("jonathanbeno61@gmail.com",),
+            )
             cursor.execute("DELETE FROM users WHERE LOWER(username) LIKE %s", ("%@seller.com",))
             for acc_email, acc_pw, _ in ADMIN_ACCOUNTS_DEFAULT:
                 cursor.execute("SELECT id FROM users WHERE LOWER(username) = %s", (acc_email,))
@@ -195,9 +204,19 @@ def inisialisasi_database():
             jumlah INTEGER DEFAULT 0,
             total_harga INTEGER DEFAULT 0,
             metode_pembayaran TEXT,
-            prediksi_risiko REAL DEFAULT 0
+            prediksi_risiko REAL DEFAULT 0,
+            user_email TEXT DEFAULT 'jonathanbeno61@gmail.com'
         )
     """)
+    # Migrasi otomatis: semua riwayat lama jadi milik jonathanbeno61@gmail.com
+    cursor.execute("PRAGMA table_info(orders)")
+    existing_cols = [row[1] for row in cursor.fetchall()]
+    if "user_email" not in existing_cols:
+        cursor.execute("ALTER TABLE orders ADD COLUMN user_email TEXT DEFAULT 'jonathanbeno61@gmail.com'")
+    cursor.execute(
+        "UPDATE orders SET user_email = ? WHERE user_email IS NULL OR user_email = ''",
+        ("jonathanbeno61@gmail.com",),
+    )
     cursor.execute("DELETE FROM users WHERE LOWER(username) LIKE ?", ("%@seller.com",))
     for acc_email, acc_pw, _ in ADMIN_ACCOUNTS_DEFAULT:
         cursor.execute("SELECT id FROM users WHERE LOWER(username) = ?", (acc_email,))
@@ -212,16 +231,17 @@ def inisialisasi_database():
 
 inisialisasi_database()
 
-def simpan_ke_database(tanggal, kategori, harga, jumlah, total, metode, prediksi_persen):
+def simpan_ke_database(tanggal, kategori, harga, jumlah, total, metode, prediksi_persen, user_email="jonathanbeno61@gmail.com"):
+    email_clean = str(user_email or "jonathanbeno61@gmail.com").strip().lower()
     try:
         if USE_MYSQL:
             conn = get_mysql_connection()
             cursor = conn.cursor()
             cursor.execute(
                 """INSERT INTO orders
-                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-                (tanggal, kategori, harga, jumlah, total, metode, prediksi_persen),
+                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko, user_email)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                (tanggal, kategori, harga, jumlah, total, metode, prediksi_persen, email_clean),
             )
             conn.commit()
             cursor.close()
@@ -231,9 +251,9 @@ def simpan_ke_database(tanggal, kategori, harga, jumlah, total, metode, prediksi
             cursor = conn.cursor()
             cursor.execute(
                 """INSERT INTO orders
-                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko)
-                VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (tanggal, kategori, harga, jumlah, total, metode, prediksi_persen),
+                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko, user_email)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (tanggal, kategori, harga, jumlah, total, metode, prediksi_persen, email_clean),
             )
             conn.commit()
             conn.close()
@@ -299,17 +319,30 @@ def login():
 @app.route('/orders', methods=['GET'])
 def get_orders():
     try:
+        email_filter = str(request.args.get("email", "")).strip().lower()
         if USE_MYSQL:
             conn = get_mysql_connection()
             cursor = conn.cursor(dictionary=True)
-            cursor.execute("SELECT * FROM orders ORDER BY id DESC")
+            if email_filter:
+                cursor.execute(
+                    "SELECT * FROM orders WHERE LOWER(user_email) = %s ORDER BY id DESC",
+                    (email_filter,),
+                )
+            else:
+                cursor.execute("SELECT * FROM orders ORDER BY id DESC")
             rows = cursor.fetchall()
             cursor.close()
             conn.close()
         else:
             conn = get_sqlite_connection()
             cursor = conn.cursor()
-            cursor.execute("SELECT * FROM orders ORDER BY id DESC")
+            if email_filter:
+                cursor.execute(
+                    "SELECT * FROM orders WHERE LOWER(user_email) = ? ORDER BY id DESC",
+                    (email_filter,),
+                )
+            else:
+                cursor.execute("SELECT * FROM orders ORDER BY id DESC")
             rows = [dict(r) for r in cursor.fetchall()]
             conn.close()
 
@@ -327,10 +360,17 @@ def get_orders():
 @app.route('/orders/<int:order_id>', methods=['DELETE'])
 def delete_order(order_id):
     try:
+        email_filter = str(request.args.get("email", "")).strip().lower()
         if USE_MYSQL:
             conn = get_mysql_connection()
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM orders WHERE id = %s", (order_id,))
+            if email_filter:
+                cursor.execute(
+                    "DELETE FROM orders WHERE id = %s AND LOWER(user_email) = %s",
+                    (order_id, email_filter),
+                )
+            else:
+                cursor.execute("DELETE FROM orders WHERE id = %s", (order_id,))
             conn.commit()
             terhapus = cursor.rowcount
             cursor.close()
@@ -338,7 +378,13 @@ def delete_order(order_id):
         else:
             conn = get_sqlite_connection()
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM orders WHERE id = ?", (order_id,))
+            if email_filter:
+                cursor.execute(
+                    "DELETE FROM orders WHERE id = ? AND LOWER(user_email) = ?",
+                    (order_id, email_filter),
+                )
+            else:
+                cursor.execute("DELETE FROM orders WHERE id = ?", (order_id,))
             conn.commit()
             terhapus = cursor.rowcount
             conn.close()
@@ -359,8 +405,8 @@ def simpan_banyak_ke_database(rows_to_insert):
             cursor = conn.cursor()
             cursor.executemany(
                 """INSERT INTO orders
-                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko, user_email)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
                 rows_to_insert,
             )
             conn.commit()
@@ -371,8 +417,8 @@ def simpan_banyak_ke_database(rows_to_insert):
             cursor = conn.cursor()
             cursor.executemany(
                 """INSERT INTO orders
-                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko)
-                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko, user_email)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 rows_to_insert,
             )
             conn.commit()
@@ -533,8 +579,9 @@ def predict():
             }), 500
 
         data = request.get_json()
+        user_email = str(data.get("user_email", "jonathanbeno61@gmail.com")).strip().lower() or "jonathanbeno61@gmail.com"
         hasil_respons, db_tuple = evaluasi_pesanan_dict(data)
-        simpan_ke_database(*db_tuple)
+        simpan_ke_database(*db_tuple, user_email=user_email)
         return jsonify(hasil_respons), 200
 
     except Exception as e:
@@ -551,6 +598,7 @@ def predict_batch():
 
         csv_text = ""
         simpan_riwayat = True
+        user_email = "jonathanbeno61@gmail.com"
 
         # Mendukung upload file multipart/form-data maupun JSON {"csv_text": "..."}
         if "file" in request.files:
@@ -561,10 +609,12 @@ def predict_batch():
             except UnicodeDecodeError:
                 csv_text = raw_bytes.decode("latin-1")
             simpan_riwayat = str(request.form.get("simpan_riwayat", "true")).lower() != "false"
+            user_email = str(request.form.get("user_email", "jonathanbeno61@gmail.com")).strip().lower() or "jonathanbeno61@gmail.com"
         else:
             body = request.get_json(silent=True) or {}
             csv_text = str(body.get("csv_text", "")).lstrip("\ufeff")
             simpan_riwayat = bool(body.get("simpan_riwayat", True))
+            user_email = str(body.get("user_email", "jonathanbeno61@gmail.com")).strip().lower() or "jonathanbeno61@gmail.com"
 
         if not csv_text.strip():
             return jsonify({
@@ -609,7 +659,7 @@ def predict_batch():
                 res, db_tuple = evaluasi_pesanan_dict(row)
                 res["baris"] = idx
                 hasil_list.append(res)
-                db_batch.append(db_tuple)
+                db_batch.append(db_tuple + (user_email,))
             except Exception as row_err:
                 baris_gagal.append({
                     "baris": idx,

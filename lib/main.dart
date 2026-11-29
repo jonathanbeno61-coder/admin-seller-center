@@ -161,26 +161,9 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passController = TextEditingController();
-  final _emailFocusNode = FocusNode();
   bool _obscurePassword = true;
   bool _rememberMe = true;
   bool _isLoading = false;
-  bool _showEmailSuggestions = false;
-  List<String> _savedEmails = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _savedEmails = loadSavedEmails();
-    _emailFocusNode.addListener(() {
-      if (mounted) {
-        setState(() {
-          _showEmailSuggestions =
-              _emailFocusNode.hasFocus && _savedEmails.isNotEmpty;
-        });
-      }
-    });
-  }
 
   String _namaDariEmail(String email) {
     final e = email.trim().toLowerCase();
@@ -217,10 +200,7 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-      _showEmailSuggestions = false;
-    });
+    setState(() => _isLoading = true);
 
     String? pesanError;
     String? emailLogin;
@@ -251,9 +231,6 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = false);
 
     if (emailLogin != null) {
-      if (_rememberMe) {
-        saveEmailHistory(emailLogin);
-      }
       TextInput.finishAutofillContext(shouldSave: _rememberMe);
 
       Navigator.pushReplacement(
@@ -282,17 +259,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _emailController.dispose();
     _passController.dispose();
-    _emailFocusNode.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final query = _emailController.text.trim().toLowerCase();
-    final filteredEmails = _savedEmails
-        .where((e) => query.isEmpty || e.toLowerCase().contains(query))
-        .toList();
-
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
       body: SingleChildScrollView(
@@ -389,121 +360,17 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: 8),
                         TextField(
                           controller: _emailController,
-                          focusNode: _emailFocusNode,
                           keyboardType: TextInputType.emailAddress,
                           autofillHints: const [
                             AutofillHints.email,
                             AutofillHints.username,
                           ],
                           textInputAction: TextInputAction.next,
-                          onTap: () {
-                            if (_savedEmails.isNotEmpty) {
-                              setState(() => _showEmailSuggestions = true);
-                            }
-                          },
-                          onChanged: (_) {
-                            setState(() {
-                              _showEmailSuggestions = _savedEmails.isNotEmpty;
-                            });
-                          },
-                          decoration: InputDecoration(
+                          decoration: const InputDecoration(
                             hintText: 'Masukkan email',
-                            prefixIcon:
-                                const Icon(Icons.email_outlined, size: 20),
-                            suffixIcon: _savedEmails.isNotEmpty
-                                ? IconButton(
-                                    icon: Icon(
-                                      _showEmailSuggestions
-                                          ? Icons.keyboard_arrow_up
-                                          : Icons.history_rounded,
-                                      size: 20,
-                                      color: const Color(0xFF64748B),
-                                    ),
-                                    tooltip: 'Riwayat Email',
-                                    onPressed: () {
-                                      setState(() {
-                                        _showEmailSuggestions =
-                                            !_showEmailSuggestions;
-                                      });
-                                    },
-                                  )
-                                : null,
+                            prefixIcon: Icon(Icons.email_outlined, size: 20),
                           ),
                         ),
-
-                        // DROPDOWN RIWAYAT EMAIL YANG PERNAH DIGUNAKAN
-                        if (_showEmailSuggestions &&
-                            filteredEmails.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                              border:
-                                  Border.all(color: const Color(0xFFCBD5E1)),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.08),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              children: filteredEmails.map((savedEmail) {
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () {
-                                    setState(() {
-                                      _emailController.text = savedEmail;
-                                      _showEmailSuggestions = false;
-                                    });
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 12, vertical: 10),
-                                    child: Row(
-                                      children: [
-                                        const Icon(Icons.history_rounded,
-                                            size: 18,
-                                            color: Color(0xFF64748B)),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            savedEmail,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              color: Color(0xFF0F172A),
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ),
-                                        InkWell(
-                                          onTap: () {
-                                            removeEmailHistory(savedEmail);
-                                            setState(() {
-                                              _savedEmails = loadSavedEmails();
-                                              if (_savedEmails.isEmpty) {
-                                                _showEmailSuggestions = false;
-                                              }
-                                            });
-                                          },
-                                          child: const Padding(
-                                            padding: EdgeInsets.all(4),
-                                            child: Icon(Icons.close,
-                                                size: 16,
-                                                color: Color(0xFF94A3B8)),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ),
-                        ],
                         const SizedBox(height: 16),
 
                         const Text(
@@ -680,7 +547,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
     });
 
     try {
-      final url = Uri.parse('$apiBaseUrl/orders');
+      final url = Uri.parse(
+          '$apiBaseUrl/orders?email=${Uri.encodeComponent(widget.userEmail)}');
       final res = await http.get(url);
 
       if (res.statusCode == 200) {
@@ -709,7 +577,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
   Future<void> _bukaFormInput() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => const FormulirInputScreen()),
+      MaterialPageRoute(
+        builder: (context) => FormulirInputScreen(userEmail: widget.userEmail),
+      ),
     );
     _ambilRiwayatPesanan();
   }
@@ -717,7 +587,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
   Future<void> _bukaPrediksiMassal() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => const PrediksiMassalScreen()),
+      MaterialPageRoute(
+        builder: (context) => PrediksiMassalScreen(userEmail: widget.userEmail),
+      ),
     );
     _ambilRiwayatPesanan();
   }
@@ -1783,7 +1655,8 @@ class _MainShellScreenState extends State<MainShellScreen> {
 
   Future<void> _hapusPesanan(int orderId) async {
     try {
-      final url = Uri.parse('$apiBaseUrl/orders/$orderId');
+      final url = Uri.parse(
+          '$apiBaseUrl/orders/$orderId?email=${Uri.encodeComponent(widget.userEmail)}');
       final res = await http.delete(url);
       if (!mounted) return;
 
@@ -2028,7 +1901,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
 // HALAMAN 3: FORMULIR INPUT DATA PESANAN
 // ==========================================
 class FormulirInputScreen extends StatefulWidget {
-  const FormulirInputScreen({super.key});
+  final String userEmail;
+
+  const FormulirInputScreen({super.key, required this.userEmail});
 
   @override
   State<FormulirInputScreen> createState() => _FormulirInputScreenState();
@@ -2154,6 +2029,7 @@ class _FormulirInputScreenState extends State<FormulirInputScreen> {
           'jumlah': qtyVal,
           'total_harga': grandTotalVal,
           'metode_pembayaran': _metodePembayaran,
+          'user_email': widget.userEmail,
         }),
       );
 
@@ -3052,7 +2928,9 @@ class HasilPrediksiScreen extends StatelessWidget {
 // HALAMAN 5: PREDIKSI MASSAL (UNGGAH FILE CSV)
 // ==========================================
 class PrediksiMassalScreen extends StatefulWidget {
-  const PrediksiMassalScreen({super.key});
+  final String userEmail;
+
+  const PrediksiMassalScreen({super.key, required this.userEmail});
 
   @override
   State<PrediksiMassalScreen> createState() => _PrediksiMassalScreenState();
@@ -3178,6 +3056,7 @@ class _PrediksiMassalScreenState extends State<PrediksiMassalScreen> {
         body: jsonEncode({
           'csv_text': csvText,
           'simpan_riwayat': _simpanKeRiwayat,
+          'user_email': widget.userEmail,
         }),
       );
 

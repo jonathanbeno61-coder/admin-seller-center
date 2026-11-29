@@ -7,6 +7,7 @@ Aplikasi mobile (Flutter) dan backend REST API (Flask) untuk memprediksi risiko 
 - **Dashboard Ringkasan Risiko**: Menampilkan total pesanan, jumlah pesanan berisiko tinggi (≥ 50%), pesanan aman (< 50%), dan rasio keamanan transaksi.
 - **Riwayat Pesanan**: Pencarian, filter berdasarkan status risiko & metode pembayaran (`COD`, `Online`, `Internal Credit`), detail transaksi, serta hapus riwayat.
 - **Prediksi Risiko & Rekomendasi Bounded Counterfactual**: Menghitung probabilitas pembatalan pesanan secara dinamis dan menyimulasikan alternatif metode pembayaran untuk menurunkan risiko di bawah ambang batas 50%.
+- **Prediksi Massal (Unggah File CSV)**: Mengunggah file CSV berisi hingga 500 pesanan sekaligus (mendukung format Excel `,` maupun `;`), menampilkan ringkasan & rekomendasi tiap pesanan, menyimpan otomatis ke riwayat, serta ekspor hasil prediksi ke file `.csv`.
 
 ## Struktur Folder
 - `lib/main.dart` — Kode utama aplikasi Flutter (Android / Web).

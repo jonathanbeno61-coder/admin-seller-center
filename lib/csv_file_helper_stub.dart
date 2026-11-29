@@ -13,3 +13,11 @@ Future<PickedCsvFile?> pickCsvFile() async {
 bool downloadCsvFile(String filename, String content) {
   return false;
 }
+
+List<String> loadSavedEmails() {
+  return [];
+}
+
+void saveEmailHistory(String email) {}
+
+void removeEmailHistory(String email) {}

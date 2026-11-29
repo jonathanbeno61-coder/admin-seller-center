@@ -161,9 +161,44 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passController = TextEditingController();
+  final _emailFocusNode = FocusNode();
   bool _obscurePassword = true;
   bool _rememberMe = true;
   bool _isLoading = false;
+  bool _showEmailSuggestions = false;
+  List<String> _savedEmails = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _savedEmails = loadSavedEmails();
+    _emailFocusNode.addListener(() {
+      if (mounted) {
+        setState(() {
+          _showEmailSuggestions =
+              _emailFocusNode.hasFocus && _savedEmails.isNotEmpty;
+        });
+      }
+    });
+  }
+
+  String _namaDariEmail(String email) {
+    final e = email.trim().toLowerCase();
+    const map = {
+      'jonathanbeno61@gmail.com': 'Jonathan Immanuel Beno',
+      'admin@seller.com': 'Admin Seller',
+      'naswa@seller.com': 'Naswa Saskia Putri',
+      'syuja@seller.com': 'Syuja',
+    };
+    if (map.containsKey(e)) return map[e]!;
+    final prefix = e.split('@').first.replaceAll(RegExp(r'[._]+'), ' ').trim();
+    if (prefix.isEmpty) return 'Admin';
+    return prefix
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1))
+        .join(' ');
+  }
 
   Future<void> _prosesLogin() async {
     final inputUser = _emailController.text.trim().toLowerCase();
@@ -182,13 +217,16 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _showEmailSuggestions = false;
+    });
 
     String? pesanError;
     String? emailLogin;
+    String? namaLogin;
 
     try {
-      // Cek email & password ke server (tabel users di MySQL)
       final res = await http.post(
         Uri.parse('$apiBaseUrl/login'),
         headers: {'Content-Type': 'application/json'},
@@ -198,6 +236,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (res.statusCode == 200 && dataJson['status'] == 'sukses') {
         emailLogin = dataJson['email']?.toString() ?? inputUser;
+        namaLogin =
+            dataJson['nama']?.toString() ?? _namaDariEmail(emailLogin);
       } else {
         pesanError = dataJson['pesan_error']?.toString() ??
             'Email atau password salah!';
@@ -211,10 +251,18 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = false);
 
     if (emailLogin != null) {
+      if (_rememberMe) {
+        saveEmailHistory(emailLogin);
+      }
+      TextInput.finishAutofillContext(shouldSave: _rememberMe);
+
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (context) => MainShellScreen(userEmail: emailLogin!),
+          builder: (context) => MainShellScreen(
+            userEmail: emailLogin!,
+            userName: namaLogin ?? _namaDariEmail(emailLogin),
+          ),
         ),
       );
     } else {
@@ -234,11 +282,17 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _emailController.dispose();
     _passController.dispose();
+    _emailFocusNode.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final query = _emailController.text.trim().toLowerCase();
+    final filteredEmails = _savedEmails
+        .where((e) => query.isEmpty || e.toLowerCase().contains(query))
+        .toList();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FA),
       body: SingleChildScrollView(
@@ -287,15 +341,6 @@ class _LoginScreenState extends State<LoginScreen> {
                       letterSpacing: 0.3,
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Admin Seller Center • Prediksi Risiko Pembatalan',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.85),
-                      fontSize: 13,
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -319,192 +364,271 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ],
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Masuk ke Akun Toko',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Kelola pesanan dan pantau risiko pembatalan real-time',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-
-                      const Text(
-                        'Email',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _emailController,
-                        keyboardType: TextInputType.emailAddress,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          hintText: 'admin@seller.com',
-                          prefixIcon: Icon(Icons.email_outlined, size: 20),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      const Text(
-                        'Password',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF334155),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _passController,
-                        obscureText: _obscurePassword,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _prosesLogin(),
-                        decoration: InputDecoration(
-                          hintText: 'Masukkan password',
-                          prefixIcon:
-                              const Icon(Icons.lock_outline_rounded, size: 20),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword
-                                  ? Icons.visibility_off_outlined
-                                  : Icons.visibility_outlined,
-                              size: 20,
-                            ),
-                            onPressed: () {
-                              setState(() {
-                                _obscurePassword = !_obscurePassword;
-                              });
-                            },
+                  child: AutofillGroup(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Masuk ke Akun Toko',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
+                        const SizedBox(height: 20),
 
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: Checkbox(
-                                  value: _rememberMe,
-                                  activeColor: const Color(0xFF1E40AF),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  onChanged: (val) => setState(
-                                      () => _rememberMe = val ?? true),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              const Text(
-                                'Ingat saya',
-                                style: TextStyle(
-                                    fontSize: 13, color: Color(0xFF475569)),
-                              ),
-                            ],
+                        const Text(
+                          'Email',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF334155),
                           ),
-                          TextButton(
-                            onPressed: () {
-                              showDialog(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  title: const Text('Bantuan Akun Demo'),
-                                  content: const Text(
-                                    'Gunakan akun berikut untuk masuk:\n\n'
-                                    '• Email: admin@seller.com\n'
-                                    '• Password: admin',
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(ctx),
-                                      child: const Text('Tutup'),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _emailController,
+                          focusNode: _emailFocusNode,
+                          keyboardType: TextInputType.emailAddress,
+                          autofillHints: const [
+                            AutofillHints.email,
+                            AutofillHints.username,
+                          ],
+                          textInputAction: TextInputAction.next,
+                          onTap: () {
+                            if (_savedEmails.isNotEmpty) {
+                              setState(() => _showEmailSuggestions = true);
+                            }
+                          },
+                          onChanged: (_) {
+                            setState(() {
+                              _showEmailSuggestions = _savedEmails.isNotEmpty;
+                            });
+                          },
+                          decoration: InputDecoration(
+                            hintText: 'Masukkan email',
+                            prefixIcon:
+                                const Icon(Icons.email_outlined, size: 20),
+                            suffixIcon: _savedEmails.isNotEmpty
+                                ? IconButton(
+                                    icon: Icon(
+                                      _showEmailSuggestions
+                                          ? Icons.keyboard_arrow_up
+                                          : Icons.history_rounded,
+                                      size: 20,
+                                      color: const Color(0xFF64748B),
                                     ),
-                                  ],
+                                    tooltip: 'Riwayat Email',
+                                    onPressed: () {
+                                      setState(() {
+                                        _showEmailSuggestions =
+                                            !_showEmailSuggestions;
+                                      });
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
+
+                        // DROPDOWN RIWAYAT EMAIL YANG PERNAH DIGUNAKAN
+                        if (_showEmailSuggestions &&
+                            filteredEmails.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border:
+                                  Border.all(color: const Color(0xFFCBD5E1)),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.08),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
                                 ),
-                              );
-                            },
-                            child: const Text(
-                              'Lupa password?',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              ],
+                            ),
+                            child: Column(
+                              children: filteredEmails.map((savedEmail) {
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    setState(() {
+                                      _emailController.text = savedEmail;
+                                      _showEmailSuggestions = false;
+                                    });
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 12, vertical: 10),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.history_rounded,
+                                            size: 18,
+                                            color: Color(0xFF64748B)),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            savedEmail,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              color: Color(0xFF0F172A),
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                        InkWell(
+                                          onTap: () {
+                                            removeEmailHistory(savedEmail);
+                                            setState(() {
+                                              _savedEmails = loadSavedEmails();
+                                              if (_savedEmails.isEmpty) {
+                                                _showEmailSuggestions = false;
+                                              }
+                                            });
+                                          },
+                                          child: const Padding(
+                                            padding: EdgeInsets.all(4),
+                                            child: Icon(Icons.close,
+                                                size: 16,
+                                                color: Color(0xFF94A3B8)),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
                             ),
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 20),
+                        const SizedBox(height: 16),
 
-                      SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: FilledButton(
-                          onPressed: _isLoading ? null : _prosesLogin,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF1E40AF),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                        const Text(
+                          'Password',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _passController,
+                          obscureText: _obscurePassword,
+                          autofillHints: const [AutofillHints.password],
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _prosesLogin(),
+                          decoration: InputDecoration(
+                            hintText: 'Masukkan password',
+                            prefixIcon: const Icon(Icons.lock_outline_rounded,
+                                size: 20),
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 20,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _obscurePassword = !_obscurePassword;
+                                });
+                              },
                             ),
                           ),
-                          child: _isLoading
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Text(
-                                  'Masuk',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.bold,
+                        ),
+                        const SizedBox(height: 8),
+
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: Checkbox(
+                                    value: _rememberMe,
+                                    activeColor: const Color(0xFF1E40AF),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    onChanged: (val) => setState(
+                                        () => _rememberMe = val ?? true),
                                   ),
                                 ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Ingat saya',
+                                  style: TextStyle(
+                                      fontSize: 13, color: Color(0xFF475569)),
+                                ),
+                              ],
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                showDialog(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Bantuan Akun Admin'),
+                                    content: const Text(
+                                      'Silakan hubungi pengelola sistem jika lupa kata sandi akun admin Anda.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('Tutup'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                              child: const Text(
+                                'Lupa password?',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+                        const SizedBox(height: 20),
 
-            // INFO AKUN DEMO DI BAWAH
-            Padding(
-              padding: const EdgeInsets.only(bottom: 32),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0xFFBFDBFE)),
-                ),
-                child: const Text(
-                  'Demo Login: admin@seller.com  •  Pass: admin',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF1E40AF),
-                    fontWeight: FontWeight.w500,
+                        SizedBox(
+                          width: double.infinity,
+                          height: 50,
+                          child: FilledButton(
+                            onPressed: _isLoading ? null : _prosesLogin,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF1E40AF),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: _isLoading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.5,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Text(
+                                    'Masuk',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -521,8 +645,13 @@ class _LoginScreenState extends State<LoginScreen> {
 // ==========================================
 class MainShellScreen extends StatefulWidget {
   final String userEmail;
+  final String userName;
 
-  const MainShellScreen({super.key, required this.userEmail});
+  const MainShellScreen({
+    super.key,
+    required this.userEmail,
+    required this.userName,
+  });
 
   @override
   State<MainShellScreen> createState() => _MainShellScreenState();
@@ -715,7 +844,7 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Halo, Admin Toko 👋',
+                          'Halo, ${widget.userName} 👋',
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.85),
                             fontSize: 13,
@@ -1737,11 +1866,19 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          widget.userEmail,
+                          widget.userName,
                           style: const TextStyle(
-                            fontSize: 16,
+                            fontSize: 17,
                             fontWeight: FontWeight.bold,
                             color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.userEmail,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF64748B),
                           ),
                         ),
                         const SizedBox(height: 6),

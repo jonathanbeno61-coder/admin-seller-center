@@ -118,6 +118,22 @@ def get_sqlite_connection():
     conn.row_factory = sqlite3.Row
     return conn
 
+ADMIN_ACCOUNTS_DEFAULT = [
+    ("jonathanbeno61@gmail.com", "admin", "Jonathan Immanuel Beno"),
+    ("admin@seller.com", "admin", "Admin Seller"),
+    ("naswa@seller.com", "admin", "Naswa Saskia Putri"),
+    ("syuja@seller.com", "admin", "Syuja"),
+]
+
+ADMIN_NAME_MAP = {email: nama for email, _, nama in ADMIN_ACCOUNTS_DEFAULT}
+
+def dapatkan_nama_admin(email):
+    e = str(email or "").strip().lower()
+    if e in ADMIN_NAME_MAP:
+        return ADMIN_NAME_MAP[e]
+    prefix = e.split("@")[0].replace(".", " ").replace("_", " ").strip()
+    return prefix.title() if prefix else "Admin"
+
 def inisialisasi_database():
     global USE_MYSQL
     if mysql is not None and os.environ.get("FORCE_SQLITE") != "1":
@@ -143,12 +159,13 @@ def inisialisasi_database():
                     prediksi_risiko FLOAT DEFAULT 0
                 )
             """)
-            cursor.execute("SELECT id FROM users WHERE LOWER(username) = %s", ("admin@seller.com",))
-            if cursor.fetchone() is None:
-                cursor.execute(
-                    "INSERT INTO users (username, password) VALUES (%s, %s)",
-                    ("admin@seller.com", generate_password_hash("admin")),
-                )
+            for acc_email, acc_pw, _ in ADMIN_ACCOUNTS_DEFAULT:
+                cursor.execute("SELECT id FROM users WHERE LOWER(username) = %s", (acc_email,))
+                if cursor.fetchone() is None:
+                    cursor.execute(
+                        "INSERT INTO users (username, password) VALUES (%s, %s)",
+                        (acc_email, generate_password_hash(acc_pw)),
+                    )
             conn.commit()
             cursor.close()
             conn.close()
@@ -180,12 +197,13 @@ def inisialisasi_database():
             prediksi_risiko REAL DEFAULT 0
         )
     """)
-    cursor.execute("SELECT id FROM users WHERE LOWER(username) = ?", ("admin@seller.com",))
-    if cursor.fetchone() is None:
-        cursor.execute(
-            "INSERT INTO users (username, password) VALUES (?, ?)",
-            ("admin@seller.com", generate_password_hash("admin")),
-        )
+    for acc_email, acc_pw, _ in ADMIN_ACCOUNTS_DEFAULT:
+        cursor.execute("SELECT id FROM users WHERE LOWER(username) = ?", (acc_email,))
+        if cursor.fetchone() is None:
+            cursor.execute(
+                "INSERT INTO users (username, password) VALUES (?, ?)",
+                (acc_email, generate_password_hash(acc_pw)),
+            )
     conn.commit()
     conn.close()
     print("DATABASE: Menggunakan SQLite (online ready)!")
@@ -268,7 +286,11 @@ def login():
         if not password_cocok:
             return jsonify({"status": "gagal", "pesan_error": "Password salah!"}), 401
 
-        return jsonify({"status": "sukses", "email": user["username"]}), 200
+        return jsonify({
+            "status": "sukses",
+            "email": user["username"],
+            "nama": dapatkan_nama_admin(user["username"]),
+        }), 200
     except Exception as e:
         return jsonify({"status": "gagal", "pesan_error": f"Gagal cek database: {e}"}), 500
 

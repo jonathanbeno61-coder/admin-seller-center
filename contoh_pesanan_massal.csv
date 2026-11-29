@@ -1,0 +1,11 @@
+tanggal_pesanan,kategori,harga_satuan,jumlah,total_harga,metode_pembayaran
+2026-11-24,Pakaian Pria,25000,2,50000,Online
+2026-11-24,Komputer & IT,500000,2,1000000,COD
+2026-11-25,Kecantikan & Perawatan,25000,2,50000,Internal Credit
+2026-11-25,Pakaian Wanita,75000,1,75000,COD
+2026-11-26,Oleh-oleh & Camilan,35000,3,105000,Online
+2026-11-26,Pakaian Pria,40000,1,40000,COD
+2026-11-27,Komputer & IT,350000,1,350000,Internal Credit
+2026-11-27,Kecantikan & Perawatan,60000,2,120000,Online
+2026-11-28,Pakaian Wanita,120000,2,240000,Internal Credit
+2026-11-28,Oleh-oleh & Camilan,20000,5,100000,COD

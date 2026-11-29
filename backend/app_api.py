@@ -2,6 +2,9 @@ from flask import Flask, request, jsonify
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, date
+import csv
+import io
+import re
 import sqlite3
 import json
 import math
@@ -323,6 +326,179 @@ def delete_order(order_id):
     except Exception as e:
         return jsonify({"status": "gagal", "pesan_error": str(e)}), 500
 
+def simpan_banyak_ke_database(rows_to_insert):
+    if not rows_to_insert:
+        return
+    try:
+        if USE_MYSQL:
+            conn = get_mysql_connection()
+            cursor = conn.cursor()
+            cursor.executemany(
+                """INSERT INTO orders
+                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                rows_to_insert,
+            )
+            conn.commit()
+            cursor.close()
+            conn.close()
+        else:
+            conn = get_sqlite_connection()
+            cursor = conn.cursor()
+            cursor.executemany(
+                """INSERT INTO orders
+                (tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran, prediksi_risiko)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                rows_to_insert,
+            )
+            conn.commit()
+            conn.close()
+    except Exception as e:
+        print(f"INFO DATABASE BATCH: Gagal simpan ({e})")
+
+def parse_tanggal_fleksibel(tanggal_str):
+    s = str(tanggal_str or "").strip()
+    if not s:
+        dt = datetime.now()
+        return dt.strftime("%Y-%m-%d"), dt.year, dt.month, dt.day, dt.weekday()
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            return dt.strftime("%Y-%m-%d"), dt.year, dt.month, dt.day, dt.weekday()
+        except ValueError:
+            continue
+    raise ValueError(f"Format tanggal tidak dikenali: '{s}' (gunakan YYYY-MM-DD, misal 2026-11-30)")
+
+def parse_angka_rupiah(val, default=0.0):
+    if val is None:
+        return float(default)
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip()
+    if not s:
+        return float(default)
+    # Hapus Rp, spasi, dan titik pemisah ribuan Indonesia (contoh: "Rp 50.000" -> "50000")
+    s = re.sub(r"[Rp\s]", "", s, flags=re.IGNORECASE)
+    if re.match(r"^\d{1,3}(\.\d{3})+$", s):
+        s = s.replace(".", "")
+    elif re.match(r"^\d{1,3}(,\d{3})+$", s):
+        s = s.replace(",", "")
+    else:
+        s = s.replace(",", ".")
+    return float(s)
+
+def evaluasi_pesanan_dict(data):
+    tanggal_str = data.get("tanggal_pesanan") or data.get("tanggal") or data.get("date")
+    if all(k in data and data[k] not in (None, "") for k in ("order_year", "order_month", "order_day", "order_dayofweek")):
+        order_year = int(data["order_year"])
+        order_month = int(data["order_month"])
+        order_day = int(data["order_day"])
+        order_dayofweek = int(data["order_dayofweek"])
+        if not tanggal_str:
+            tanggal_str = f"{order_year:04d}-{order_month:02d}-{order_day:02d}"
+    else:
+        tanggal_str, order_year, order_month, order_day, order_dayofweek = parse_tanggal_fleksibel(tanggal_str)
+
+    price_raw = data.get("price", data.get("harga_satuan", data.get("harga", 0)))
+    qty_raw = data.get("qty_ordered", data.get("jumlah", data.get("qty", 1)))
+    total_raw = data.get("grand_total", data.get("total_harga", data.get("total", None)))
+
+    price = parse_angka_rupiah(price_raw, 0.0)
+    qty_ordered = max(1, int(round(parse_angka_rupiah(qty_raw, 1))))
+    if total_raw is None or str(total_raw).strip() == "":
+        grand_total = price * qty_ordered
+    else:
+        grand_total = parse_angka_rupiah(total_raw, price * qty_ordered)
+
+    kategori_ui = str(data.get("category_name_1", data.get("kategori", data.get("category", "")))).strip()
+    if not kategori_ui:
+        raise ValueError("Kategori barang tidak boleh kosong")
+    category_name_1 = sesuaikan_kategori_preprocessor(kategori_ui)
+
+    metode_raw = data.get("payment_method_class", data.get("metode_pembayaran", data.get("metode", "COD")))
+    payment_method_class = normalisasi_metode_pembayaran(metode_raw)
+
+    fitur_pesanan = {
+        "price": price,
+        "qty_ordered": qty_ordered,
+        "grand_total": grand_total,
+        "order_year": order_year,
+        "order_month": order_month,
+        "order_day": order_day,
+        "order_dayofweek": order_dayofweek,
+        "category_name_1": category_name_1,
+        "payment_method_class": payment_method_class,
+    }
+
+    prob_awal = hitung_probabilitas_batal(fitur_pesanan)
+    risiko_awal_persen = round(prob_awal * 100, 2)
+    is_high_risk = prob_awal >= THRESHOLD
+
+    hasil_respons = {
+        "status": "sukses",
+        "threshold": THRESHOLD,
+        "tanggal_pesanan": tanggal_str,
+        "kategori": category_name_1,
+        "harga_satuan": int(round(price)),
+        "jumlah": qty_ordered,
+        "total_harga": int(round(grand_total)),
+        "metode_awal": payment_method_class,
+        "probabilitas_awal": round(prob_awal, 4),
+        "risiko_awal_persen": risiko_awal_persen,
+        "status_risiko": "Risiko Tinggi" if is_high_risk else "Di bawah ambang risiko tinggi",
+        "perlu_rekomendasi": is_high_risk,
+        "rekomendasi_valid": False,
+        "metode_rekomendasi": None,
+        "probabilitas_akhir": None,
+        "risiko_akhir_persen": None,
+        "pesan_rekomendasi": None,
+        "evaluasi_alternatif": [],
+    }
+
+    if is_high_risk:
+        alternatif_metode = [m for m in PAYMENT_CLASSES if m != payment_method_class]
+        metode_terbaik = None
+        prob_terendah = None
+
+        for alt in alternatif_metode:
+            fitur_simulasi = fitur_pesanan.copy()
+            fitur_simulasi["payment_method_class"] = alt
+            prob_alt = hitung_probabilitas_batal(fitur_simulasi)
+
+            hasil_respons["evaluasi_alternatif"].append({
+                "metode": alt,
+                "probabilitas": round(prob_alt, 4),
+                "risiko_persen": round(prob_alt * 100, 2),
+            })
+
+            if prob_terendah is None or prob_alt < prob_terendah:
+                prob_terendah = prob_alt
+                metode_terbaik = alt
+
+        if prob_terendah is not None and prob_terendah < THRESHOLD:
+            hasil_respons["rekomendasi_valid"] = True
+            hasil_respons["metode_rekomendasi"] = metode_terbaik
+            hasil_respons["probabilitas_akhir"] = round(prob_terendah, 4)
+            hasil_respons["risiko_akhir_persen"] = round(prob_terendah * 100, 2)
+            hasil_respons["pesan_rekomendasi"] = (
+                f"Rekomendasi: Ubah pembayaran ke {metode_terbaik} "
+                f"(Risiko turun menjadi {hasil_respons['risiko_akhir_persen']}%)"
+            )
+        else:
+            hasil_respons["rekomendasi_valid"] = False
+            hasil_respons["pesan_rekomendasi"] = "Tidak ditemukan alternatif yang memenuhi ambang"
+
+    db_tuple = (
+        tanggal_str,
+        category_name_1,
+        int(round(price)),
+        qty_ordered,
+        int(round(grand_total)),
+        payment_method_class,
+        float(risiko_awal_persen),
+    )
+    return hasil_respons, db_tuple
+
 @app.route('/predict', methods=['POST'])
 def predict():
     try:
@@ -333,107 +509,121 @@ def predict():
             }), 500
 
         data = request.get_json()
-        tanggal_str = data.get("tanggal_pesanan")
-        if all(k in data for k in ("order_year", "order_month", "order_day", "order_dayofweek")):
-            order_year = int(data["order_year"])
-            order_month = int(data["order_month"])
-            order_day = int(data["order_day"])
-            order_dayofweek = int(data["order_dayofweek"])
-            if not tanggal_str:
-                tanggal_str = f"{order_year:04d}-{order_month:02d}-{order_day:02d}"
+        hasil_respons, db_tuple = evaluasi_pesanan_dict(data)
+        simpan_ke_database(*db_tuple)
+        return jsonify(hasil_respons), 200
+
+    except Exception as e:
+        return jsonify({"status": "gagal", "pesan_error": str(e)}), 500
+
+@app.route('/predict-batch', methods=['POST'])
+def predict_batch():
+    try:
+        if not trees or model_meta is None:
+            return jsonify({
+                "status": "gagal",
+                "pesan_error": "Model prediksi belum berhasil dimuat di backend.",
+            }), 500
+
+        csv_text = ""
+        simpan_riwayat = True
+
+        # Mendukung upload file multipart/form-data maupun JSON {"csv_text": "..."}
+        if "file" in request.files:
+            uploaded = request.files["file"]
+            raw_bytes = uploaded.read()
+            try:
+                csv_text = raw_bytes.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                csv_text = raw_bytes.decode("latin-1")
+            simpan_riwayat = str(request.form.get("simpan_riwayat", "true")).lower() != "false"
         else:
-            dt = datetime.strptime(tanggal_str, "%Y-%m-%d")
-            order_year = dt.year
-            order_month = dt.month
-            order_day = dt.day
-            order_dayofweek = dt.weekday()
+            body = request.get_json(silent=True) or {}
+            csv_text = str(body.get("csv_text", "")).lstrip("\ufeff")
+            simpan_riwayat = bool(body.get("simpan_riwayat", True))
 
-        price = float(data.get("price", data.get("harga_satuan", 0)))
-        qty_ordered = int(data.get("qty_ordered", data.get("jumlah", 1)))
-        grand_total = float(data.get("grand_total", data.get("total_harga", 0)))
+        if not csv_text.strip():
+            return jsonify({
+                "status": "gagal",
+                "pesan_error": "Isi file CSV kosong. Pastikan file memiliki header dan data pesanan.",
+            }), 400
 
-        kategori_ui = str(data.get("category_name_1", data.get("kategori", "")))
-        category_name_1 = sesuaikan_kategori_preprocessor(kategori_ui)
+        # Deteksi otomatis pemisah koma (,) atau titik koma (;) dari Excel Indonesia
+        first_line = next((ln for ln in csv_text.splitlines() if ln.strip()), "")
+        delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
 
-        metode_raw = data.get("payment_method_class", data.get("metode_pembayaran", "COD"))
-        payment_method_class = normalisasi_metode_pembayaran(metode_raw)
+        reader = csv.DictReader(io.StringIO(csv_text.strip()), delimiter=delimiter)
+        if not reader.fieldnames:
+            return jsonify({
+                "status": "gagal",
+                "pesan_error": "Header kolom CSV tidak ditemukan.",
+            }), 400
 
-        fitur_pesanan = {
-            "price": price,
-            "qty_ordered": qty_ordered,
-            "grand_total": grand_total,
-            "order_year": order_year,
-            "order_month": order_month,
-            "order_day": order_day,
-            "order_dayofweek": order_dayofweek,
-            "category_name_1": category_name_1,
-            "payment_method_class": payment_method_class,
-        }
+        hasil_list = []
+        baris_gagal = []
+        db_batch = []
+        max_rows = 500
 
-        prob_awal = hitung_probabilitas_batal(fitur_pesanan)
-        risiko_awal_persen = round(prob_awal * 100, 2)
-        is_high_risk = prob_awal >= THRESHOLD
+        for idx, raw_row in enumerate(reader, start=1):
+            if idx > max_rows:
+                baris_gagal.append({
+                    "baris": idx,
+                    "pesan_error": f"Batas maksimal {max_rows} pesanan per unggahan tercapai.",
+                })
+                break
 
-        simpan_ke_database(
-            tanggal_str,
-            category_name_1,
-            int(price),
-            qty_ordered,
-            int(grand_total),
-            payment_method_class,
-            float(risiko_awal_persen),
-        )
+            # Normalisasi nama kolom (huruf kecil & trim spasi)
+            row = {
+                str(k).strip().lower(): (v.strip() if isinstance(v, str) else v)
+                for k, v in raw_row.items()
+                if k is not None
+            }
+            if not any(str(v or "").strip() for v in row.values()):
+                continue
 
-        hasil_respons = {
-            "status": "sukses",
-            "threshold": THRESHOLD,
-            "metode_awal": payment_method_class,
-            "probabilitas_awal": round(prob_awal, 4),
-            "risiko_awal_persen": risiko_awal_persen,
-            "status_risiko": "Risiko Tinggi" if is_high_risk else "Di bawah ambang risiko tinggi",
-            "perlu_rekomendasi": is_high_risk,
-            "rekomendasi_valid": False,
-            "metode_rekomendasi": None,
-            "probabilitas_akhir": None,
-            "risiko_akhir_persen": None,
-            "pesan_rekomendasi": None,
-            "evaluasi_alternatif": [],
-        }
-
-        if is_high_risk:
-            alternatif_metode = [m for m in PAYMENT_CLASSES if m != payment_method_class]
-            metode_terbaik = None
-            prob_terendah = None
-
-            for alt in alternatif_metode:
-                fitur_simulasi = fitur_pesanan.copy()
-                fitur_simulasi["payment_method_class"] = alt
-                prob_alt = hitung_probabilitas_batal(fitur_simulasi)
-
-                hasil_respons["evaluasi_alternatif"].append({
-                    "metode": alt,
-                    "probabilitas": round(prob_alt, 4),
-                    "risiko_persen": round(prob_alt * 100, 2),
+            try:
+                res, db_tuple = evaluasi_pesanan_dict(row)
+                res["baris"] = idx
+                hasil_list.append(res)
+                db_batch.append(db_tuple)
+            except Exception as row_err:
+                baris_gagal.append({
+                    "baris": idx,
+                    "pesan_error": str(row_err),
                 })
 
-                if prob_terendah is None or prob_alt < prob_terendah:
-                    prob_terendah = prob_alt
-                    metode_terbaik = alt
+        if not hasil_list and baris_gagal:
+            return jsonify({
+                "status": "gagal",
+                "pesan_error": f"Semua baris gagal diproses. Contoh error baris {baris_gagal[0]['baris']}: {baris_gagal[0]['pesan_error']}",
+                "baris_gagal": baris_gagal,
+            }), 400
 
-            if prob_terendah is not None and prob_terendah < THRESHOLD:
-                hasil_respons["rekomendasi_valid"] = True
-                hasil_respons["metode_rekomendasi"] = metode_terbaik
-                hasil_respons["probabilitas_akhir"] = round(prob_terendah, 4)
-                hasil_respons["risiko_akhir_persen"] = round(prob_terendah * 100, 2)
-                hasil_respons["pesan_rekomendasi"] = (
-                    f"Rekomendasi: Ubah pembayaran ke {metode_terbaik} "
-                    f"(Risiko turun menjadi {hasil_respons['risiko_akhir_persen']}%)"
-                )
-            else:
-                hasil_respons["rekomendasi_valid"] = False
-                hasil_respons["pesan_rekomendasi"] = "Tidak ditemukan alternatif yang memenuhi ambang"
+        if simpan_riwayat and db_batch:
+            simpan_banyak_ke_database(db_batch)
 
-        return jsonify(hasil_respons), 200
+        risiko_tinggi = sum(1 for h in hasil_list if h["perlu_rekomendasi"])
+        aman = len(hasil_list) - risiko_tinggi
+        rek_valid = sum(1 for h in hasil_list if h["rekomendasi_valid"])
+        rata_risiko = round(
+            sum(h["risiko_awal_persen"] for h in hasil_list) / len(hasil_list), 2
+        ) if hasil_list else 0.0
+
+        return jsonify({
+            "status": "sukses",
+            "ringkasan": {
+                "total_baris": len(hasil_list) + len(baris_gagal),
+                "berhasil": len(hasil_list),
+                "gagal": len(baris_gagal),
+                "risiko_tinggi": risiko_tinggi,
+                "aman": aman,
+                "rekomendasi_valid": rek_valid,
+                "rata_rata_risiko_persen": rata_risiko,
+                "tersimpan_ke_riwayat": simpan_riwayat and len(db_batch) > 0,
+            },
+            "hasil": hasil_list,
+            "baris_gagal": baris_gagal,
+        }), 200
 
     except Exception as e:
         return jsonify({"status": "gagal", "pesan_error": str(e)}), 500

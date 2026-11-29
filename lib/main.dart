@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'csv_file_helper.dart';
 
 // ==========================================
 // KONFIGURASI URL SERVER API
@@ -584,6 +585,14 @@ class _MainShellScreenState extends State<MainShellScreen> {
     _ambilRiwayatPesanan();
   }
 
+  Future<void> _bukaPrediksiMassal() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const PrediksiMassalScreen()),
+    );
+    _ambilRiwayatPesanan();
+  }
+
   void _konfirmasiLogout() {
     showDialog(
       context: context,
@@ -861,9 +870,9 @@ class _MainShellScreenState extends State<MainShellScreen> {
               ),
             ),
 
-            // BANNER AKSI CEPAT AI
+            // BANNER AKSI CEPAT (SATUAN & MASSAL CSV)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
               child: InkWell(
                 onTap: _bukaFormInput,
                 borderRadius: BorderRadius.circular(16),
@@ -917,6 +926,73 @@ class _MainShellScreenState extends State<MainShellScreen> {
                       ),
                       const Icon(Icons.arrow_forward_ios_rounded,
                           color: Colors.white70, size: 16),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: InkWell(
+                onTap: _bukaPrediksiMassal,
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: const Color(0xFF1E40AF).withValues(alpha: 0.28),
+                        width: 1.3),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF1E40AF).withValues(alpha: 0.05),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF6FF),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(
+                          Icons.upload_file_rounded,
+                          color: Color(0xFF1E40AF),
+                          size: 28,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Prediksi Massal (Unggah CSV)',
+                              style: TextStyle(
+                                color: Color(0xFF0F172A),
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Unggah file berisi banyak pesanan & prediksi sekaligus',
+                              style: TextStyle(
+                                color: Color(0xFF64748B),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.arrow_forward_ios_rounded,
+                          color: Color(0xFF1E40AF), size: 16),
                     ],
                   ),
                 ),
@@ -2284,11 +2360,13 @@ class _FormulirInputScreenState extends State<FormulirInputScreen> {
 class HasilPrediksiScreen extends StatelessWidget {
   final Map<String, dynamic> hasilApi;
   final String metodeAwalFallback;
+  final bool kembaliSatuKali;
 
   const HasilPrediksiScreen({
     super.key,
     required this.hasilApi,
     required this.metodeAwalFallback,
+    this.kembaliSatuKali = false,
   });
 
   @override
@@ -2799,14 +2877,16 @@ class HasilPrediksiScreen extends StatelessWidget {
 
             const SizedBox(height: 20),
 
-            // TOMBOL KEMBALI KE DASHBOARD
+            // TOMBOL KEMBALI
             SizedBox(
               width: double.infinity,
               height: 50,
               child: FilledButton(
                 onPressed: () {
                   Navigator.pop(context); // tutup hasil
-                  Navigator.pop(context); // tutup form -> kembali ke dashboard
+                  if (!kembaliSatuKali) {
+                    Navigator.pop(context); // tutup form -> kembali ke beranda
+                  }
                 },
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF1E40AF),
@@ -2814,15 +2894,840 @@ class HasilPrediksiScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                child: const Text(
-                  'Selesai & Kembali ke Beranda',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                child: Text(
+                  kembaliSatuKali
+                      ? 'Kembali ke Hasil Massal'
+                      : 'Selesai & Kembali ke Beranda',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 15),
                 ),
               ),
             ),
             const SizedBox(height: 20),
           ],
         ),
+      ),
+    );
+  }
+}
+
+// ==========================================
+// HALAMAN 5: PREDIKSI MASSAL (UNGGAH FILE CSV)
+// ==========================================
+class PrediksiMassalScreen extends StatefulWidget {
+  const PrediksiMassalScreen({super.key});
+
+  @override
+  State<PrediksiMassalScreen> createState() => _PrediksiMassalScreenState();
+}
+
+class _PrediksiMassalScreenState extends State<PrediksiMassalScreen> {
+  static const String _templateCsvContoh =
+      'tanggal_pesanan,kategori,harga_satuan,jumlah,total_harga,metode_pembayaran\n'
+      '2026-11-24,Pakaian Pria,25000,2,50000,Online\n'
+      '2026-11-24,Komputer & IT,500000,2,1000000,COD\n'
+      '2026-11-25,Kecantikan & Perawatan,25000,2,50000,Internal Credit\n'
+      '2026-11-25,Pakaian Wanita,75000,1,75000,COD\n'
+      '2026-11-26,Oleh-oleh & Camilan,35000,3,105000,Online';
+
+  final TextEditingController _csvController = TextEditingController();
+  String? _namaFile;
+  bool _simpanKeRiwayat = true;
+  bool _isProcessing = false;
+  bool _tampilkanEditorCsv = false;
+
+  Map<String, dynamic>? _ringkasan;
+  List<dynamic> _hasilBatch = [];
+  List<dynamic> _barisGagal = [];
+  String _filterHasil = 'Semua';
+
+  int get _jumlahBarisData {
+    final lines = _csvController.text
+        .split('\n')
+        .where((l) => l.trim().isNotEmpty)
+        .toList();
+    if (lines.length <= 1) return 0;
+    return lines.length - 1;
+  }
+
+  Future<void> _pilihFileCsv() async {
+    if (!isWebFilePickerSupported) {
+      setState(() => _tampilkanEditorCsv = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+              'Tempel isi CSV langsung pada kotak editor di bawah atau klik "Muat Data Contoh".'),
+          behavior: SnackBarBehavior.floating,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+      return;
+    }
+
+    final picked = await pickCsvFile();
+    if (picked == null || !mounted) return;
+
+    setState(() {
+      _namaFile = picked.name;
+      _csvController.text = picked.content.trim();
+      _ringkasan = null;
+      _hasilBatch = [];
+      _barisGagal = [];
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+            'File "${picked.name}" berhasil dimuat ($_jumlahBarisData baris pesanan).'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF059669),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  void _downloadTemplate() {
+    final ok = downloadCsvFile('template_pesanan.csv', _templateCsvContoh);
+    if (!ok) {
+      Clipboard.setData(const ClipboardData(text: _templateCsvContoh));
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok
+            ? 'Template CSV berhasil diunduh (template_pesanan.csv).'
+            : 'Template CSV disalin ke clipboard.'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF1E40AF),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  void _muatContohData() {
+    setState(() {
+      _namaFile = 'contoh_5_pesanan.csv';
+      _csvController.text = _templateCsvContoh;
+      _tampilkanEditorCsv = true;
+      _ringkasan = null;
+      _hasilBatch = [];
+      _barisGagal = [];
+    });
+  }
+
+  Future<void> _prosesPrediksiMassal() async {
+    final csvText = _csvController.text.trim();
+    if (csvText.isEmpty || _jumlahBarisData == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+              'Silakan unggah file CSV atau klik "Muat Data Contoh" terlebih dahulu!'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.orange.shade800,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isProcessing = true);
+
+    try {
+      final url = Uri.parse('$apiBaseUrl/predict-batch');
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'csv_text': csvText,
+          'simpan_riwayat': _simpanKeRiwayat,
+        }),
+      );
+
+      if (!mounted) return;
+      final dataJson = jsonDecode(response.body);
+
+      if (response.statusCode == 200 && dataJson['status'] == 'sukses') {
+        setState(() {
+          _ringkasan = dataJson['ringkasan'] as Map<String, dynamic>?;
+          _hasilBatch = (dataJson['hasil'] as List<dynamic>?) ?? [];
+          _barisGagal = (dataJson['baris_gagal'] as List<dynamic>?) ?? [];
+          _filterHasil = 'Semua';
+          _isProcessing = false;
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Selesai! ${_hasilBatch.length} pesanan berhasil diprediksi sekaligus.'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: const Color(0xFF059669),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+      } else {
+        setState(() => _isProcessing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(dataJson['pesan_error']?.toString() ??
+                'Gagal memproses file (Error ${response.statusCode}).'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: Colors.red.shade700,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isProcessing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+              'Gagal terhubung ke server. Pastikan server API sudah di-update & aktif.'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.red.shade700,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+    }
+  }
+
+  void _downloadHasilCsv() {
+    if (_hasilBatch.isEmpty) return;
+    final buf = StringBuffer();
+    buf.writeln(
+        'baris,tanggal_pesanan,kategori,harga_satuan,jumlah,total_harga,metode_awal,risiko_awal_persen,status_risiko,metode_rekomendasi,risiko_akhir_persen');
+    for (final item in _hasilBatch) {
+      final kat =
+          terjemahkanKategoriKeIndonesia(item['kategori']?.toString() ?? '-');
+      final rek = item['metode_rekomendasi']?.toString() ?? '-';
+      final akhir = item['risiko_akhir_persen']?.toString() ?? '-';
+      buf.writeln(
+        '${item['baris']},${item['tanggal_pesanan']},"$kat",${item['harga_satuan']},${item['jumlah']},${item['total_harga']},${item['metode_awal']},${item['risiko_awal_persen']},"${item['status_risiko']}",$rek,$akhir',
+      );
+    }
+    final content = buf.toString();
+    final ok = downloadCsvFile('hasil_prediksi_massal.csv', content);
+    if (!ok) {
+      Clipboard.setData(ClipboardData(text: content));
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok
+            ? 'Hasil prediksi diunduh (hasil_prediksi_massal.csv).'
+            : 'Hasil prediksi CSV disalin ke clipboard.'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF059669),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _csvController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filteredBatch = _hasilBatch.where((item) {
+      final isHigh = item['perlu_rekomendasi'] == true;
+      if (_filterHasil == 'Risiko Tinggi') return isHigh;
+      if (_filterHasil == 'Aman') return !isHigh;
+      return true;
+    }).toList();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Prediksi Massal (CSV)',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+        ),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // PETUNJUK FORMAT CSV
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFBFDBFE)),
+              ),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.info_outline,
+                          color: Color(0xFF1E40AF), size: 18),
+                      SizedBox(width: 8),
+                      Text(
+                        'Format Kolom File CSV',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                          color: Color(0xFF1E3A8A),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 6),
+                  Text(
+                    'Kolom wajib: tanggal_pesanan, kategori, harga_satuan, jumlah, total_harga, metode_pembayaran.\n'
+                    'Mendukung file CSV dari Excel (pemisah koma "," maupun titik koma ";", maksimal 500 pesanan per unggahan).',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF1E3A8A),
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // AREA UNGGAH FILE
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  InkWell(
+                    onTap: _pilihFileCsv,
+                    borderRadius: BorderRadius.circular(14),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          vertical: 24, horizontal: 16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _namaFile != null
+                              ? const Color(0xFF059669)
+                              : const Color(0xFF93C5FD),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            _namaFile != null
+                                ? Icons.task_rounded
+                                : Icons.cloud_upload_outlined,
+                            size: 40,
+                            color: _namaFile != null
+                                ? const Color(0xFF059669)
+                                : const Color(0xFF1E40AF),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            _namaFile ?? 'Klik untuk Pilih File CSV',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _namaFile != null
+                                ? '$_jumlahBarisData baris pesanan siap diprediksi (klik untuk ganti file)'
+                                : 'Format file .csv dari Microsoft Excel atau Google Sheets',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // TOMBOL TEMPLATE & CONTOH
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _downloadTemplate,
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text(
+                            'Template CSV',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _muatContohData,
+                          icon: const Icon(Icons.playlist_add_check_rounded,
+                              size: 18),
+                          label: const Text(
+                            'Muat Data Contoh',
+                            style: TextStyle(fontSize: 12.5),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  // TOGGLE EDITOR CSV MANUAL
+                  TextButton.icon(
+                    onPressed: () => setState(
+                        () => _tampilkanEditorCsv = !_tampilkanEditorCsv),
+                    icon: Icon(
+                      _tampilkanEditorCsv
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 18,
+                    ),
+                    label: Text(
+                      _tampilkanEditorCsv
+                          ? 'Sembunyikan Isi CSV'
+                          : 'Lihat / Tempel Isi CSV Manual',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+
+                  if (_tampilkanEditorCsv) ...[
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: _csvController,
+                      maxLines: 6,
+                      onChanged: (_) => setState(() {}),
+                      style: const TextStyle(
+                          fontFamily: 'monospace', fontSize: 11.5),
+                      decoration: const InputDecoration(
+                        hintText:
+                            'tanggal_pesanan,kategori,harga_satuan,jumlah,total_harga,metode_pembayaran\n2026-11-24,Pakaian Pria,25000,2,50000,Online',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+
+                  const Divider(height: 16),
+
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Simpan semua hasil ke Riwayat',
+                      style: TextStyle(
+                          fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Pesanan otomatis masuk ke Beranda & tab Riwayat',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    value: _simpanKeRiwayat,
+                    onChanged: (v) => setState(() => _simpanKeRiwayat = v),
+                  ),
+                  const SizedBox(height: 10),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton.icon(
+                      onPressed: _isProcessing ? null : _prosesPrediksiMassal,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF1E40AF),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: _isProcessing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.bolt_rounded),
+                      label: Text(
+                        _isProcessing
+                            ? 'Memproses Prediksi Massal...'
+                            : 'Prediksi Semua Pesanan (${_jumlahBarisData > 0 ? _jumlahBarisData : 0})',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // HASIL PREDIKSI MASSAL
+            if (_ringkasan != null) ...[
+              const SizedBox(height: 20),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Ringkasan Hasil Massal',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                        Text(
+                          'Rata-rata: ${formatPersenIndo((_ringkasan!['rata_rata_risiko_persen'] as num? ?? 0).toDouble())}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1E40AF),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildBatchStat(
+                            'Diproses',
+                            '${_ringkasan!['berhasil'] ?? 0}',
+                            const Color(0xFF1E40AF),
+                            const Color(0xFFEFF6FF),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildBatchStat(
+                            'Risiko Tinggi',
+                            '${_ringkasan!['risiko_tinggi'] ?? 0}',
+                            const Color(0xFFDC2626),
+                            const Color(0xFFFEF2F2),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildBatchStat(
+                            'Aman',
+                            '${_ringkasan!['aman'] ?? 0}',
+                            const Color(0xFF059669),
+                            const Color(0xFFECFDF5),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildBatchStat(
+                            'Rek. Valid',
+                            '${_ringkasan!['rekomendasi_valid'] ?? 0}',
+                            const Color(0xFF047857),
+                            const Color(0xFFD1FAE5),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _downloadHasilCsv,
+                        icon: const Icon(Icons.file_download_outlined, size: 18),
+                        label: const Text(
+                          'Download Hasil Prediksi (.csv)',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              if (_barisGagal.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${_barisGagal.length} baris dilewati karena format tidak valid:',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12.5,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      ..._barisGagal.take(5).map((e) => Text(
+                            '• Baris ${e['baris']}: ${e['pesan_error']}',
+                            style: const TextStyle(
+                                fontSize: 11.5, color: Color(0xFF92400E)),
+                          )),
+                    ],
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 14),
+              Row(
+                children: ['Semua', 'Risiko Tinggi', 'Aman'].map((f) {
+                  final sel = _filterHasil == f;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(f),
+                      selected: sel,
+                      onSelected: (_) => setState(() => _filterHasil = f),
+                      selectedColor: const Color(0xFF1E40AF),
+                      labelStyle: TextStyle(
+                        color: sel ? Colors.white : const Color(0xFF334155),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: filteredBatch.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, index) {
+                  final item =
+                      Map<String, dynamic>.from(filteredBatch[index] as Map);
+                  final double risiko =
+                      (item['risiko_awal_persen'] as num?)?.toDouble() ?? 0.0;
+                  final bool isHigh = item['perlu_rekomendasi'] == true;
+                  final bool rekValid = item['rekomendasi_valid'] == true;
+                  final String? rekMetode =
+                      item['metode_rekomendasi']?.toString();
+                  final double? rekAkhir =
+                      (item['risiko_akhir_persen'] as num?)?.toDouble();
+                  final String katId = terjemahkanKategoriKeIndonesia(
+                      item['kategori']?.toString() ?? '-');
+                  final Color c = isHigh
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFF059669);
+                  final Color bg = isHigh
+                      ? const Color(0xFFFEF2F2)
+                      : const Color(0xFFECFDF5);
+
+                  return Material(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => HasilPrediksiScreen(
+                              hasilApi: item,
+                              metodeAwalFallback:
+                                  item['metode_awal']?.toString() ?? 'COD',
+                              kembaliSatuKali: true,
+                            ),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF1F5F9),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '#${item['baris']}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF475569),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    katId,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: bg,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    formatPersenIndo(risiko),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                      color: c,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '${item['tanggal_pesanan']}  •  ${item['metode_awal']}  •  ${item['jumlah']} pcs  •  ${formatRupiahAngka(item['total_harga'] as num? ?? 0)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (!isHigh)
+                              const Text(
+                                '✓ Aman diproses tanpa perubahan metode pembayaran',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF059669),
+                                ),
+                              )
+                            else if (rekValid &&
+                                rekMetode != null &&
+                                rekAkhir != null)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFECFDF5),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'Rekomendasi: Ubah ke $rekMetode (${formatPersenIndo(rekAkhir)})  •  Ketuk untuk detail',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF047857),
+                                  ),
+                                ),
+                              )
+                            else
+                              const Text(
+                                '⚠ Tidak ada alternatif < 50% (Disarankan verifikasi manual)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFDC2626),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 24),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchStat(String label, String value, Color color, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.bold,
+              color: color,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 10.5,
+              color: Color(0xFF475569),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
       ),
     );
   }

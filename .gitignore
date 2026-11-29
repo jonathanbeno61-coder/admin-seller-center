@@ -54,3 +54,7 @@ __pycache__/
 venv/
 .venv/
 .env
+
+# Dokumen laporan lokal
+*.docx
+referensi_diagram/

@@ -186,9 +186,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final e = email.trim().toLowerCase();
     const map = {
       'jonathanbeno61@gmail.com': 'Jonathan Immanuel Beno',
-      'admin@seller.com': 'Admin Seller',
-      'naswa@seller.com': 'Naswa Saskia Putri',
-      'syuja@seller.com': 'Syuja',
+      'naswa@gmail.com': 'Naswa Saskia Putri',
+      'syuja@gmail.com': 'Syuja',
+      'admin@gmail.com': 'Admin Seller',
     };
     if (map.containsKey(e)) return map[e]!;
     final prefix = e.split('@').first.replaceAll(RegExp(r'[._]+'), ' ').trim();

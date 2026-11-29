@@ -120,9 +120,9 @@ def get_sqlite_connection():
 
 ADMIN_ACCOUNTS_DEFAULT = [
     ("jonathanbeno61@gmail.com", "admin", "Jonathan Immanuel Beno"),
-    ("admin@seller.com", "admin", "Admin Seller"),
-    ("naswa@seller.com", "admin", "Naswa Saskia Putri"),
-    ("syuja@seller.com", "admin", "Syuja"),
+    ("naswa@gmail.com", "admin", "Naswa Saskia Putri"),
+    ("syuja@gmail.com", "admin", "Syuja"),
+    ("admin@gmail.com", "admin", "Admin Seller"),
 ]
 
 ADMIN_NAME_MAP = {email: nama for email, _, nama in ADMIN_ACCOUNTS_DEFAULT}
@@ -159,6 +159,7 @@ def inisialisasi_database():
                     prediksi_risiko FLOAT DEFAULT 0
                 )
             """)
+            cursor.execute("DELETE FROM users WHERE LOWER(username) LIKE %s", ("%@seller.com",))
             for acc_email, acc_pw, _ in ADMIN_ACCOUNTS_DEFAULT:
                 cursor.execute("SELECT id FROM users WHERE LOWER(username) = %s", (acc_email,))
                 if cursor.fetchone() is None:
@@ -197,6 +198,7 @@ def inisialisasi_database():
             prediksi_risiko REAL DEFAULT 0
         )
     """)
+    cursor.execute("DELETE FROM users WHERE LOWER(username) LIKE ?", ("%@seller.com",))
     for acc_email, acc_pw, _ in ADMIN_ACCOUNTS_DEFAULT:
         cursor.execute("SELECT id FROM users WHERE LOWER(username) = ?", (acc_email,))
         if cursor.fetchone() is None:

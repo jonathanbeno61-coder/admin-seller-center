@@ -28,7 +28,7 @@ flutter pub get
 flutter run
 ```
 Akun demo default:
-- **Email:** `admin@seller.com`
+- **Email:** `admin@gmail.com` (atau `jonathanbeno61@gmail.com`, `naswa@gmail.com`, `syuja@gmail.com`)
 - **Password:** `admin`
 
 ## Catatan Penelitian
